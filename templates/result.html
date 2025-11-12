@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="bg-white p-6 rounded-lg shadow">
+<h2 class="text-xl font-semibold mb-4">{{ title }}</h2>
+{% if ciphertext %}
+<div>
+<label class="block text-sm font-medium mb-2">Ciphertext (Base64)</label>
+<textarea class="w-full border rounded p-3" rows="6">{{ ciphertext }}</textarea>
+</div>
+{% endif %}
+
+
+{% if plaintext %}
+<div>
+<label class="block text-sm font-medium mb-2">Plaintext</label>
+<div class="p-3 bg-gray-50 rounded">{{ plaintext }}</div>
+</div>
+{% endif %}
+
+
+<div class="mt-4">
+<a href="/" class="text-sky-600">&larr; Back</a>
+</div>
+</div>
+{% endblock %}
