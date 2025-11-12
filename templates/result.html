@@ -1,25 +1,164 @@
 {% extends 'base.html' %}
+
 {% block content %}
-<div class="bg-white p-6 rounded-lg shadow">
-<h2 class="text-xl font-semibold mb-4">{{ title }}</h2>
-{% if ciphertext %}
-<div>
-<label class="block text-sm font-medium mb-2">Ciphertext (Base64)</label>
-<textarea class="w-full border rounded p-3" rows="6">{{ ciphertext }}</textarea>
-</div>
-{% endif %}
+<div class="space-y-6">
+  <!-- Animation card (top) -->
+  <div class="bg-white p-6 rounded-lg shadow">
+    <h2 class="text-lg font-semibold mb-3">🔍Key Generation Procedure</h2>
 
+    {% if key_steps %}
+      <div class="mb-3 text-sm text-gray-600">Key generation animation (shows how each value is computed)</div>
+    {% elif enc_steps %}
+      <div class="mb-3 text-sm text-gray-600">Encryption animation (plaintext → bytes → integer → modular exponentiation → ciphertext)</div>
+    {% elif dec_steps %}
+      <div class="mb-3 text-sm text-gray-600">Decryption animation (ciphertext → bytes → integer → modular exponentiation → plaintext)</div>
+    {% else %}
+      <div class="mb-3 text-sm text-gray-600">No animation data — go back and perform Generate / Encrypt / Decrypt.</div>
+    {% endif %}
 
-{% if plaintext %}
-<div>
-<label class="block text-sm font-medium mb-2">Plaintext</label>
-<div class="p-3 bg-gray-50 rounded">{{ plaintext }}</div>
-</div>
-{% endif %}
+    <div id="anim-area"
+         class="bg-gray-50 border border-gray-200 p-4 rounded h-[480px] overflow-auto text-sm font-mono leading-relaxed text-gray-800">
+      <h4 class="text-gray-400 italic">Animation output will appear here...</h4>
+    </div>
 
+    <div class="mt-4 flex gap-2">
+      <button id="anim-clear" class="text-sm text-gray-600 px-3 py-1 rounded border hover:bg-gray-100">Clear</button>
+      <button id="anim-download" class="text-sm text-sky-600 px-3 py-1 rounded border hover:bg-sky-50">Download Log</button>
+    </div>
+  </div>
 
-<div class="mt-4">
-<a href="/" class="text-sky-600">&larr; Back</a>
+  <!-- Result card (hidden until animation completes) -->
+  <div id="result-card" class="bg-white p-6 rounded-lg shadow hidden">
+    <h2 class="text-lg font-semibold mb-3">📦 Final Result</h2>
+
+    <p class="mb-3 text-sm text-gray-600">This box shows the produced keys / ciphertext / plaintext after the animation finishes.</p>
+
+    {% if key_steps or keys %}
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Public key (n)</label>
+        <div class="relative">
+          <textarea id="result-n" class="w-full border rounded p-3 bg-gray-50 text-sm h-28 overflow-auto font-mono" readonly>{% if keys and keys.get('n') %}{{ keys.get('n') }}{% elif key_steps %}{{ key_steps.n }}{% endif %}</textarea>
+          <button data-copy-target="result-n" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Public exponent (e)</label>
+        <div class="relative">
+          <input id="result-e" class="w-full border rounded p-2 bg-gray-50 text-sm font-mono" readonly value="{% if keys and keys.get('e') %}{{ keys.get('e') }}{% elif key_steps %}{{ key_steps.e }}{% endif %}">
+          <button data-copy-target="result-e" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Private exponent (d)</label>
+        <div class="relative">
+          <textarea id="result-d" class="w-full border rounded p-3 bg-gray-50 text-sm h-20 overflow-auto font-mono" readonly>{% if keys and keys.get('d') %}{{ keys.get('d') }}{% elif key_steps %}{{ key_steps.d }}{% endif %}</textarea>
+          <button data-copy-target="result-d" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if enc_steps %}
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Plaintext</label>
+        <div class="relative">
+          <textarea id="enc-plain" class="w-full border rounded p-3 bg-gray-50 text-sm h-20 font-mono" readonly>{{ enc_steps.plaintext }}</textarea>
+          <button data-copy-target="enc-plain" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Ciphertext (Base64)</label>
+        <div class="relative">
+          <textarea id="enc-cipher" class="w-full border rounded p-3 bg-gray-50 text-sm h-28 overflow-auto font-mono" readonly>{{ enc_steps.c_b64 }}</textarea>
+          <button data-copy-target="enc-cipher" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if dec_steps %}
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Ciphertext (Base64)</label>
+        <div class="relative">
+          <textarea id="dec-cipher" class="w-full border rounded p-3 bg-gray-50 text-sm h-28 overflow-auto font-mono" readonly>{{ dec_steps.cipher_b64 }}</textarea>
+          <button data-copy-target="dec-cipher" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-sm font-medium mb-2">Recovered Plaintext</label>
+        <div class="relative">
+          <textarea id="dec-plain" class="w-full border rounded p-3 bg-gray-50 text-sm h-28 font-mono" readonly>{{ dec_steps.plaintext }}</textarea>
+          <button data-copy-target="dec-plain" class="absolute right-2 top-2 text-sm bg-sky-600 text-white px-2 py-1 rounded">Copy</button>
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="mt-4">
+      <a href="{{ url_for('index') }}" class="text-sky-600 hover:underline">&larr; Back</a>
+    </div>
+  </div>
 </div>
-</div>
+
+<script>
+  // safe injection of VIS (always use default(None)|tojson)
+  window.VIS = {
+    key_steps: {{ key_steps|default(None)|tojson }},
+    enc_steps: {{ enc_steps|default(None)|tojson }},
+    dec_steps: {{ dec_steps|default(None)|tojson }},
+    keys: {{ keys|default(None)|tojson }}
+  };
+</script>
+
+<!-- animation script (replaces rsa-anim.js) -->
+<script src="{{ url_for('static', filename='rsa-anim.js') }}"></script>
+
+<!-- helpers: copy / clear / download, and reveal result when event fired -->
+<script>
+  // copy buttons
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-copy-target]');
+    if (!btn) return;
+    const targetId = btn.getAttribute('data-copy-target');
+    const el = document.getElementById(targetId);
+    if (!el) return;
+    const text = (el.value !== undefined) ? el.value : el.textContent;
+    navigator.clipboard.writeText(text).then(() => {
+      const old = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => btn.textContent = old, 1200);
+    }).catch(() => alert('Copy failed.'));
+  });
+
+  // clear & download handlers (guard if elements missing)
+  const clearBtn = document.getElementById('anim-clear');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    const anim = document.getElementById('anim-area');
+    if (anim) anim.innerHTML = '<p class="text-gray-400 italic">Animation output will appear here...</p>';
+  });
+  const dlBtn = document.getElementById('anim-download');
+  if (dlBtn) dlBtn.addEventListener('click', () => {
+    const anim = document.getElementById('anim-area');
+    if (!anim) return;
+    const text = anim.innerText || anim.textContent || '';
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'rsa-animation-log.txt';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  // reveal the result card when rsa-anim.js dispatches event
+  document.addEventListener('rsaAnimComplete', () => {
+    const card = document.getElementById('result-card');
+    if (!card) return;
+    card.classList.remove('hidden');
+    // scroll into view smoothly
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+</script>
 {% endblock %}

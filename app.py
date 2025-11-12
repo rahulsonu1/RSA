@@ -1,42 +1,30 @@
 # app.py
 from flask import Flask, render_template, request, redirect, url_for, session, flash
-import secrets
-import random
-import math
-import base64
+import secrets, random, math, base64
 
 app = Flask(__name__)
-# Replace with a secure random secret in production:
 app.secret_key = secrets.token_hex(16)
 
-# -------------------
-# RSA helper functions
-# -------------------
-
+# ---------- RSA helpers (educational) ----------
 def egcd(a, b):
-    """Extended gcd: returns (g, x, y) such that ax + by = g = gcd(a,b)."""
     if b == 0:
         return a, 1, 0
     g, x1, y1 = egcd(b, a % b)
     return g, y1, x1 - (a // b) * y1
 
 def modinv(a, m):
-    """Modular inverse of a mod m."""
     g, x, y = egcd(a, m)
     if g != 1:
         raise Exception('modular inverse does not exist')
     return x % m
 
 def is_probable_prime(n, k=8):
-    """Miller-Rabin probabilistic primality test."""
     if n < 2:
         return False
-    # small primes quick check
     small_primes = [2,3,5,7,11,13,17,19,23,29]
     for p in small_primes:
         if n % p == 0:
             return n == p
-    # write n-1 as d * 2^s
     d = n - 1
     s = 0
     while d % 2 == 0:
@@ -56,19 +44,12 @@ def is_probable_prime(n, k=8):
     return True
 
 def generate_prime(bits=512):
-    """Generate a probable prime with the given bit length."""
     while True:
-        # ensure highest bit set and odd
         p = secrets.randbits(bits) | (1 << (bits - 1)) | 1
         if is_probable_prime(p):
             return p
 
 def generate_rsa_keys(bits=512):
-    """
-    Generate RSA keys. bits = bits per prime (so modulus ~ 2*bits).
-    Returns dict {p, q, n, e, d}.
-    WARNING: this is educational/demo code — not for production.
-    """
     p = generate_prime(bits)
     q = generate_prime(bits)
     while q == p:
@@ -77,13 +58,13 @@ def generate_rsa_keys(bits=512):
     phi = (p - 1) * (q - 1)
     e = 65537
     if math.gcd(e, phi) != 1:
-        # fallback if e and phi not coprime
         e = 3
         while math.gcd(e, phi) != 1:
             e += 2
     d = modinv(e, phi)
-    return {'p': p, 'q': q, 'n': n, 'e': e, 'd': d}
+    return {'p': p, 'q': q, 'n': n, 'e': e, 'd': d, 'phi': phi}
 
+# text/bytes/int helpers
 def int_from_text(text: str) -> int:
     return int.from_bytes(text.encode('utf-8'), byteorder='big')
 
@@ -100,98 +81,108 @@ def encrypt_int(m: int, e: int, n: int) -> int:
 def decrypt_int(c: int, d: int, n: int) -> int:
     return pow(c, d, n)
 
-# -------------------
-# Flask routes
-# -------------------
-
-@app.route('/', methods=['GET', 'POST'])
+# ---------- Flask routes ----------
+@app.route('/', methods=['GET'])
 def index():
-    """
-    Note: we DO NOT pre-create session['keys'] here.
-    If keys were generated earlier they will exist in session (cookie).
-    Use the 'clear' action to remove saved keys.
-    """
-    if request.method == 'POST':
-        action = request.form.get('action')
+    keys = session.get('keys')  # may be None
+    return render_template('index.html', keys=keys)
 
-        if action == 'generate':
-            bits = int(request.form.get('bits', 512))
-            flash('Generating keys — this may take a few seconds for larger sizes.', 'info')
-            keys = generate_rsa_keys(bits=bits)
-            # store only the public/private numeric components in session as strings
-            # (NOTE: do NOT store p/q in production; here it's shown for transparency)
-            session['keys'] = {
-                'n': str(keys['n']),
-                'e': str(keys['e']),
-                'd': str(keys['d']),
-            }
+@app.route('/', methods=['POST'])
+def index_post():
+    action = request.form.get('action')
+    if action == 'clear':
+        session.pop('keys', None)
+        flash('Cleared keys from session.', 'info')
+        return redirect(url_for('index'))
+
+    if action == 'generate':
+        bits = int(request.form.get('bits', 512))
+        flash('Generating RSA key pair ...', 'info')
+        keys = generate_rsa_keys(bits=bits)
+        # store numeric strings in session
+        session['keys'] = {
+            'p': str(keys['p']),
+            'q': str(keys['q']),
+            'n': str(keys['n']),
+            'e': str(keys['e']),
+            'd': str(keys['d'])
+        }
+        # prepare animation steps (strings)
+        key_steps = {
+            'p': str(keys['p']),
+            'q': str(keys['q']),
+            'n': str(keys['n']),
+            'phi': str(keys['phi']),
+            'e': str(keys['e']),
+            'd': str(keys['d'])
+        }
+        # Render result page that will animate the keygen steps, then show keys
+        return render_template('result.html', title='Key generation', key_steps=key_steps, keys=session['keys'])
+
+    if action == 'encrypt':
+        if not session.get('keys'):
+            flash('Generate keys first.', 'error')
+            return redirect(url_for('index'))
+        message = request.form.get('message', '')
+        if message == '':
+            flash('Message empty.', 'error')
             return redirect(url_for('index'))
 
-        elif action == 'encrypt':
-            # Require that session contains keys and that 'n' exists
-            if not session.get('keys') or not session['keys'].get('n'):
-                flash('Generate keys first.', 'error')
-                return redirect(url_for('index'))
+        n = int(session['keys']['n'])
+        e = int(session['keys']['e'])
+        m_int = int_from_text(message)
+        if m_int >= n:
+            flash('Message too long for current key. Use shorter message or larger key.', 'error')
+            return redirect(url_for('index'))
 
-            message = request.form.get('message', '')
-            if message == '':
-                flash('Message is empty.', 'error')
-                return redirect(url_for('index'))
+        c_int = encrypt_int(m_int, e, n)
+        c_bytes = c_int.to_bytes((c_int.bit_length() + 7)//8, 'big') if c_int != 0 else b'\x00'
+        c_b64 = base64.b64encode(c_bytes).decode('utf-8')
 
+        enc_steps = {
+            'plaintext': message,
+            'bytes': list(message.encode('utf-8')),
+            'm_int': str(m_int),
+            'c_int': str(c_int),
+            'c_b64': c_b64,
+            'n': str(n),
+            'e': str(e)
+        }
+        return render_template('result.html', title='Encryption', enc_steps=enc_steps, keys=session['keys'])
+
+    if action == 'decrypt':
+        if not session.get('keys'):
+            flash('Generate keys first.', 'error')
+            return redirect(url_for('index'))
+        cipher_b64 = request.form.get('ciphertext', '')
+        if cipher_b64 == '':
+            flash('Ciphertext empty.', 'error')
+            return redirect(url_for('index'))
+
+        try:
+            c_bytes = base64.b64decode(cipher_b64)
+            c_int = int.from_bytes(c_bytes, 'big')
             n = int(session['keys']['n'])
-            e = int(session['keys']['e'])
-            m_int = int_from_text(message)
+            d = int(session['keys']['d'])
+            m_int = decrypt_int(c_int, d, n)
+            plaintext = text_from_int(m_int)
 
-            if m_int >= n:
-                flash('Message too long for current key size. Use larger key or shorter message.', 'error')
-                return redirect(url_for('index'))
-
-            c_int = encrypt_int(m_int, e, n)
-            # convert ciphertext int -> bytes -> base64 for safe transport/display
-            c_b64 = base64.b64encode(
-                c_int.to_bytes((c_int.bit_length() + 7) // 8, 'big')
-            ).decode('utf-8')
-
-            return render_template('result.html',
-                                   title='Encryption Result',
-                                   ciphertext=c_b64,
-                                   keys=session['keys'])
-
-        elif action == 'decrypt':
-            if not session.get('keys') or not session['keys'].get('n'):
-                flash('Generate keys first.', 'error')
-                return redirect(url_for('index'))
-
-            cipher_b64 = request.form.get('ciphertext', '')
-            if cipher_b64 == '':
-                flash('Ciphertext is empty.', 'error')
-                return redirect(url_for('index'))
-
-            try:
-                c_bytes = base64.b64decode(cipher_b64)
-                c_int = int.from_bytes(c_bytes, 'big')
-                n = int(session['keys']['n'])
-                d = int(session['keys']['d'])
-                m_int = decrypt_int(c_int, d, n)
-                plaintext = text_from_int(m_int)
-
-                return render_template('result.html',
-                                       title='Decryption Result',
-                                       plaintext=plaintext,
-                                       keys=session['keys'])
-            except Exception as e:
-                flash('Decryption failed: ' + str(e), 'error')
-                return redirect(url_for('index'))
-
-        elif action == 'clear':
-            # Remove keys from session (useful for testing)
-            session.pop('keys', None)
-            flash('Keys cleared from session.', 'info')
+            dec_steps = {
+                'cipher_b64': cipher_b64,
+                'c_bytes': list(c_bytes),
+                'c_int': str(c_int),
+                'm_int': str(m_int),
+                'plaintext': plaintext,
+                'n': str(n),
+                'd': str(d)
+            }
+            return render_template('result.html', title='Decryption', dec_steps=dec_steps, keys=session['keys'])
+        except Exception as e:
+            flash('Decryption failed: ' + str(e), 'error')
             return redirect(url_for('index'))
 
-    # GET request
-    return render_template('index.html', keys=session.get('keys'))
+    flash('Unknown action', 'error')
+    return redirect(url_for('index'))
 
 if __name__ == '__main__':
-    # debug=True helps while developing; turn off in production
     app.run(debug=True)
